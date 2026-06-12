@@ -25,3 +25,6 @@ mosquitto/log/
 # IDEs
 .vscode/
 .idea/
+
+# Documentos Internos (No subir)
+plan_trabajo_delfin.md

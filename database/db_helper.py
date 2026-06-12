@@ -72,8 +72,8 @@ class DatabaseHelper:
         )
 
     def generate_history_graph(self):
-        yesterday = datetime.utcnow() - timedelta(days=1)
-        data = self.session.query(Telemetry).filter(Telemetry.timestamp >= yesterday).order_by(Telemetry.timestamp.asc()).all()
+        last_month = datetime.utcnow() - timedelta(days=30)
+        data = self.session.query(Telemetry).filter(Telemetry.timestamp >= last_month).order_by(Telemetry.timestamp.asc()).all()
         
         if not data:
             return None
@@ -83,17 +83,20 @@ class DatabaseHelper:
         hums = [d.humidity_env for d in data]
         hums_soil = [d.humidity_soil for d in data]
         
+        plt.style.use('ggplot')
         plt.figure(figsize=(10, 6))
-        plt.plot(timestamps, temps, label='Temperatura (°C)', color='red')
-        plt.plot(timestamps, hums, label='Humedad Ambiental (%)', color='blue')
-        plt.plot(timestamps, hums_soil, label='Humedad Suelo (%)', color='green')
+        plt.plot(timestamps, temps, label='Temperatura (°C)', color='#e74c3c', linewidth=2, marker='o', markersize=4)
+        plt.plot(timestamps, hums, label='Humedad Ambiental (%)', color='#3498db', linewidth=2, marker='s', markersize=4)
+        plt.plot(timestamps, hums_soil, label='Humedad Suelo (%)', color='#2ecc71', linewidth=2, fillstyle='bottom')
         
-        plt.title('Histórico 24 horas - Huerto Acaponía')
-        plt.xlabel('Hora')
+        plt.title('Histórico 30 Días - Huerto Acaponía')
+        plt.xlabel('Fecha/Hora')
         plt.ylabel('Valores')
         plt.legend()
         plt.grid(True)
-        plt.gca().xaxis.set_major_formatter(mdates.DateFormatter('%H:%M'))
+        plt.gca().xaxis.set_major_formatter(mdates.DateFormatter('%d-%m %H:%M'))
+        plt.xticks(rotation=45)
+        plt.tight_layout()
         
         graph_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), 'storage', 'evidences')
         os.makedirs(graph_dir, exist_ok=True)

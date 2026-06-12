@@ -30,6 +30,10 @@ def on_message(client, userdata, msg):
         if comando == "ON":
             is_watering = True
             print("\n*** 🚰 HARDWARE SIMULADO: ¡Bomba de riego ENCENDIDA! Aumentando humedad... ***\n")
+        elif comando == "OFF":
+            is_watering = False
+            print("\n*** 🚰 HARDWARE SIMULADO: ¡Bomba de riego APAGADA! ***\n")
+            client.publish("iot/actuadores/bomba/estado", "OFF")
 
 client.on_message = on_message
 client.loop_start()
@@ -43,7 +47,6 @@ try:
         
         if is_watering:
             hum_soil = round(random.uniform(80.0, 95.0), 2)
-            is_watering = False # Se apaga después de regar
         else:
             hum_soil = round(random.uniform(20.0, 60.0), 2) # A veces caerá bajo el umbral de 30%
 

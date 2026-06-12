@@ -6,8 +6,8 @@ import threading
 import httpx
 from dotenv import load_dotenv
 import paho.mqtt.client as mqtt
-from telegram import Update, ReplyKeyboardMarkup
-from telegram.ext import ApplicationBuilder, CommandHandler, ContextTypes
+from telegram import Update, InlineKeyboardMarkup, InlineKeyboardButton, ReplyKeyboardRemove
+from telegram.ext import ApplicationBuilder, CommandHandler, CallbackQueryHandler, ContextTypes
 
 sys.path.append(os.path.dirname(os.path.dirname(os.path.dirname(__file__))))
 from database.db_helper import DatabaseHelper
@@ -25,44 +25,70 @@ mqtt_client = None
 
 # --- Funciones del Bot ---
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    # Ocultar el teclado antiguo si existe
+    msg_temp = await update.message.reply_text("Inicializando panel de control...", reply_markup=ReplyKeyboardRemove())
+    try:
+        await msg_temp.delete()
+    except:
+        pass
+
     keyboard = [
-        ["/estado", "/captura"],
-        ["/regar", "/resumen"]
+        [InlineKeyboardButton("🌿 Estado Actual", callback_data="estado")],
+        [InlineKeyboardButton("📸 Revisar Plagas", callback_data="captura")],
+        [InlineKeyboardButton("🚰 Encender Riego", callback_data="regar_on"), InlineKeyboardButton("🛑 Apagar Riego", callback_data="regar_off")],
+        [InlineKeyboardButton("📊 Resumen Mensual", callback_data="resumen")]
     ]
-    reply_markup = ReplyKeyboardMarkup(keyboard, resize_keyboard=True)
+    reply_markup = InlineKeyboardMarkup(keyboard)
     await update.message.reply_text(
-        "¡Hola! Soy HuertoIbero bot. Usa los botones abajo para ver los sensores o revisar las plantas.",
+        "¡Hola! Soy HuertoIbero bot. Usa los botones abajo para controlar tu sistema Acaponía:",
         reply_markup=reply_markup
     )
 
-async def estado(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    print(f"=========================================")
-    print(f"TU TELEGRAM_CHAT_ID ES: {update.message.chat_id}")
-    print(f"=========================================")
+async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    await query.answer()
     
-    latest = db.get_latest_telemetry()
-    if latest:
-        msg = f"🌿 *Estado actual:*\n🌡 Temperatura: {latest.temperature}°C\n💧 Humedad Amb: {latest.humidity_env}%\n🌱 Humedad Suelo: {latest.humidity_soil}%"
-    else:
-        msg = "No hay datos recientes."
-    await update.message.reply_text(msg, parse_mode='Markdown')
-
-async def captura(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text("Solicitando captura a la cámara...")
-    mqtt_client.publish("iot/solicitud/captura", "trigger")
-
-async def regar(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text("🚰 Enviando orden para encender la bomba de riego...")
-    mqtt_client.publish("iot/actuadores/bomba", "ON")
-
-async def resumen(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    summary = db.get_summary()
-    await update.message.reply_text(summary, parse_mode='Markdown')
+    # Borrar el mensaje anterior para que los botones bajen
+    try:
+        await query.message.delete()
+    except:
+        pass
     
-    graph_path = db.generate_history_graph()
-    if graph_path and os.path.exists(graph_path):
-        with open(graph_path, 'rb') as f:
-            await update.message.reply_photo(photo=f)
+    action = query.data
+    chat_id = query.message.chat_id
+    reply_markup = query.message.reply_markup
+    
+    if action == "estado":
+        latest = db.get_latest_telemetry()
+        if latest:
+            msg = f"🌿 *Estado actual:*\n🌡 Temperatura: {latest.temperature}°C\n💧 Humedad Amb: {latest.humidity_env}%\n🌱 Humedad Suelo: {latest.humidity_soil}%"
+        else:
+            msg = "No hay datos recientes."
+        await context.bot.send_message(chat_id=chat_id, text=msg, parse_mode='Markdown', reply_markup=reply_markup)
+        
+    elif action == "captura":
+        await context.bot.send_message(chat_id=chat_id, text="📸 Solicitando captura a la cámara... ⏳", reply_markup=reply_markup)
+        mqtt_client.publish("iot/solicitud/captura", "trigger")
+        
+    elif action == "regar_on":
+        await context.bot.send_message(chat_id=chat_id, text="🚰 Enviando orden para encender la bomba de riego... ⏳", reply_markup=reply_markup)
+        mqtt_client.publish("iot/actuadores/bomba", "ON")
+        
+    elif action == "regar_off":
+        await context.bot.send_message(chat_id=chat_id, text="🛑 Enviando orden para apagar la bomba de riego... ⏳", reply_markup=reply_markup)
+        mqtt_client.publish("iot/actuadores/bomba", "OFF")
+        
+    elif action == "resumen":
+        summary = db.get_summary()
+        await context.bot.send_message(chat_id=chat_id, text=summary, parse_mode='Markdown')
+        
+        graph_path = db.generate_history_graph()
+        if graph_path and os.path.exists(graph_path):
+            with open(graph_path, 'rb') as f:
+                await context.bot.send_photo(chat_id=chat_id, photo=f.read())
+        
+        # Enviar botones al final
+        await context.bot.send_message(chat_id=chat_id, text="📊 Selecciona otra opción:", reply_markup=reply_markup)
 
 # --- Funciones MQTT ---
 def on_connect(client, userdata, flags, rc):
@@ -92,7 +118,8 @@ def on_message(client, userdata, msg):
             # Enviar foto si existe
             if payload.get("imagen_path") and os.path.exists(payload["imagen_path"]):
                 with open(payload["imagen_path"], 'rb') as f:
-                    files = {'photo': f}
+                    filename = os.path.basename(payload["imagen_path"])
+                    files = {'photo': (filename, f, 'image/jpeg')}
                     res_photo = httpx.post(f"{base_url}/sendPhoto", data={"chat_id": CHAT_ID}, files=files)
                     print(f"Telegram photo response: {res_photo.status_code} - {res_photo.text}")
     except Exception as e:
@@ -121,10 +148,7 @@ if __name__ == '__main__':
     else:
         app = ApplicationBuilder().token(TOKEN).build()
         app.add_handler(CommandHandler("start", start))
-        app.add_handler(CommandHandler("estado", estado))
-        app.add_handler(CommandHandler("captura", captura))
-        app.add_handler(CommandHandler("regar", regar))
-        app.add_handler(CommandHandler("resumen", resumen))
+        app.add_handler(CallbackQueryHandler(button_handler))
         
         print("Bot de Telegram en ejecución...")
         app.run_polling()
